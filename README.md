@@ -1,44 +1,85 @@
-# CHIP-8 Virtual Machine (Rust)
+# chip8-vm
 
-![Rust](https://img.shields.io/badge/rust-%23000000.svg?style=for-the-badge&logo=rust&logoColor=white) ![Status](https://img.shields.io/badge/status-active-success.svg?style=for-the-badge)
+[![CI](https://github.com/mateocampagna/chip8-vm/actions/workflows/ci.yml/badge.svg)](https://github.com/mateocampagna/chip8-vm/actions/workflows/ci.yml)
+![Rust](https://img.shields.io/badge/Rust-2024-black?logo=rust)
+![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-blue)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
-A lightweight implementation of a CHIP-8 CPU core written in Rust. This project simulates the **Fetch-Decode-Execute** cycle, memory management, and stack operations of the classic CHIP-8 interpreter.
+A zero-dependency **CHIP-8 CPU core emulator** written in Rust implementing the **Fetch-Decode-Execute** cycle, 4 KiB RAM, 16 registers (`V0`–`VF`), a 16-level call stack with overflow/underflow guards, and a 64×32 framebuffer.
 
-## 📖 About the Project
+---
 
-This project started as an exploration of systems programming based on an example from the book *Rust in Action*. While the initial concept covered basic function calls (`CALL`, `RET`) and simple addition, I significantly expanded the architecture to build a more complete and functional CPU emulation.
-
-**Key extensions I implemented:**
-* **Full ALU Operations:** Implemented `SUB`, `AND`, `OR`, `XOR`, and `MOV` logic.
-* **Flag Management:** Added logic for the `VF` (0xF) register to handle **carry** (overflow) and **borrow** flags during arithmetic operations.
-* **Opcode Helpers:** Created helper functions to construct and decode opcodes dynamically, making the code more modular and testable.
-* **Safety Checks:** Implemented stack overflow/underflow protection using Rust's safety features.
-
-## ⚙️ Architecture
-
-The CPU struct simulates the standard CHIP-8 components:
+## Architecture
 
 ```rust
-struct CPU {
-    registers: [u8; 16],      // General purpose registers (V0-VF)
-    position_in_memory: usize,// Program Counter (PC)
-    memory: [u8; 0x1000],     // 4KB RAM
-    stack: [u16; 16],         // Subroutine stack
-    stack_pointer: usize,     // Stack Pointer (SP)
+pub struct Cpu {
+    pub registers: [u8; 16],           // General-purpose registers V0–VF (VF = flag)
+    pub position_in_memory: usize,     // Program Counter (PC)
+    pub memory: [u8; 0x1000],          // 4 KiB RAM (big-endian 16-bit opcodes)
+    pub stack: [u16; 16],              // 16-level subroutine return stack
+    pub stack_pointer: usize,          // Stack Pointer (SP)
+    pub display: [bool; 64 * 32],      // 64x32 monochrome display buffer
 }
 ```
-## 🚀 Implemented Opcodes
 
-The emulator currently supports the following instruction families:
+### Key Features
+- **Full 0x8XY ALU Family:** `MOV`, `OR`, `AND`, `XOR`, `ADD`, and `SUB` with accurate `VF` carry (`8xy4`) and not-borrow (`8xy5`) flag semantics via Rust's `overflowing_add` / `overflowing_sub`.
+- **Safe Subroutine Control:** Nested `CALL` (`2NNN`) and `RET` (`00EE`) with explicit stack overflow (`SP >= 16`) and underflow (`SP == 0`) protection.
+- **Modular Opcode Helpers:** `const fn` constructors (`Cpu::opcode_8xy`, `Cpu::opcode_call`) and `Cpu::load_program` for writing readable, testable bytecode programs.
 
-| Opcode Family | Description | Status |
+---
+
+## Implemented Opcodes
+
+| Opcode | Mnemonic | Description |
 | :--- | :--- | :--- |
-| **0x00E0** | Clear Screen | 🚧 Todo |
-| **0x00EE** | Return from subroutine (`RET`) | ✅ Implemented |
-| **0x2NNN** | Call subroutine at NNN (`CALL`) | ✅ Implemented |
-| **0x8XY0** | Move VY into VX | ✅ Implemented |
-| **0x8XY1** | Bitwise OR | ✅ Implemented |
-| **0x8XY2** | Bitwise AND | ✅ Implemented |
-| **0x8XY3** | Bitwise XOR | ✅ Implemented |
-| **0x8XY4** | Add VY to VX (w/ Carry flag) | ✅ Implemented |
-| **0x8XY5** | Subtract VY from VX (w/ Borrow flag)| ✅ Implemented |
+| `0x0000` | `HALT` | Terminates execution loop |
+| `0x00E0` | `CLS` | Clears the 64×32 display buffer |
+| `0x00EE` | `RET` | Returns from subroutine (pops PC from call stack) |
+| `0x2NNN` | `CALL addr` | Pushes PC and jumps to subroutine at `NNN` |
+| `0x8XY0` | `MOV Vx, Vy` | Sets `Vx = Vy` |
+| `0x8XY1` | `OR Vx, Vy` | Sets `Vx = Vx | Vy` |
+| `0x8XY2` | `AND Vx, Vy` | Sets `Vx = Vx & Vy` |
+| `0x8XY3` | `XOR Vx, Vy` | Sets `Vx = Vx ^ Vy` |
+| `0x8XY4` | `ADD Vx, Vy` | Sets `Vx = Vx + Vy`; sets `VF = 1` on carry, else `0` |
+| `0x8XY5` | `SUB Vx, Vy` | Sets `Vx = Vx - Vy`; sets `VF = 1` on no borrow, else `0` |
+
+---
+
+## Benchmarks
+
+Fetch-Decode-Execute loop throughput (`examples/bench.rs`) in release mode on an **AMD Ryzen 7 5700G (8C/16T), Fedora Linux**.
+
+| Workload | Total Cycles | Elapsed | Throughput | Latency |
+| --- | ---: | ---: | ---: | ---: |
+| ALU Mix (`ADD`/`SUB`/`XOR`/`OR`/`AND`/`MOV`) | 65,000,000 | 224.10 ms | **290.05 MIPS** | 3.45 ns/cycle |
+| Subroutine `CALL`/`RET` + ALU | 64,500,000 | 130.59 ms | **493.91 MIPS** | 2.02 ns/cycle |
+
+---
+
+## Quick Start, Testing & Benchmarking
+
+Requires Rust (`cargo`).
+
+```bash
+git clone https://github.com/mateocampagna/chip8-vm.git
+cd chip8-vm
+
+# Run the demo program
+cargo run
+
+# Run all 7 unit tests (ALU, VF carry/borrow flags, nested CALL/RET, CLS, stack guards)
+cargo test
+
+# Lint with Clippy
+cargo clippy --all-targets -- -D warnings
+
+# Run release throughput benchmark
+cargo run --release --example bench
+```
+
+---
+
+## License
+
+MIT License — see [`LICENSE`](./LICENSE). Built by **Mateo Campagna**.
